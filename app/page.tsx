@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { SplashScreen } from '@/components/screens/splash-screen'
 import { PinScreen } from '@/components/screens/pin-screen'
@@ -9,6 +9,9 @@ import { TransfersMenuScreen } from '@/components/screens/transfers-menu-screen'
 import { TransferScreen } from '@/components/screens/transfer-screen'
 import { ProcessingScreen } from '@/components/screens/processing-screen'
 import { ReceiptScreen } from '@/components/screens/receipt-screen'
+
+// 1. FORÇAR RENDERIZAÇÃO DINÂMICA (ESSENCIAL PARA O BUILD NA VERCEL PASSAR)
+export const dynamic = 'force-dynamic'
 
 type Screen =
   | 'splash'
@@ -26,19 +29,18 @@ interface TransactionResult {
   date: string
 }
 
-export default function MulticaixaApp() {
+// 2. COMPONENTE INTERNO QUE USA A LÓGICA
+function MulticaixaContent() {
   const searchParams = useSearchParams()
   const [currentScreen, setCurrentScreen] = useState<Screen>('splash')
   const [transactionResult, setTransactionResult] =
     useState<TransactionResult | null>(null)
 
-  // ESTADO PARA DADOS AUTOMÁTICOS DA PLATAFORMA
   const [autoData, setAutoData] = useState<{
     iban: string
     amount: number
   } | null>(null)
 
-  // 1. Capturar dados da URL (IBAN e Valor)
   useEffect(() => {
     const iban = searchParams.get('iban')
     const amount = searchParams.get('valor')
@@ -52,7 +54,6 @@ export default function MulticaixaApp() {
     }
   }, [searchParams])
 
-  // 2. Navegação entre ecrãs
   const handleSplashComplete = useCallback(() => {
     setCurrentScreen('pin')
   }, [])
@@ -85,13 +86,11 @@ export default function MulticaixaApp() {
     }
   }, [autoData])
 
-  // 3. Submissão da Transferência (Lógica corrigida para evitar ecrã branco)
   const handleTransferSubmit = useCallback(
     async (data: { iban: string; amount: number }) => {
       setCurrentScreen('processing')
 
       try {
-        // 1. Envia para a API local do Multicaixa (Next.js)
         const response = await fetch('/api/transferencia', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -99,14 +98,13 @@ export default function MulticaixaApp() {
         })
 
         const result = await response.json()
-        const referencia = searchParams.get('ref') // Pega a referência da URL
+        const referencia = searchParams.get('ref')
 
-        // 2. Se a transferência correu bem, avisa o Backend do Classcash
         if (response.ok && result.transaction) {
           setTransactionResult(result.transaction)
 
-          // AQUI ESTÁ O AVISO PARA O CLASSCASH "COLAR" O COMPROVATIVO
           if (referencia) {
+            // NOTA: Em produção, mude 'localhost:3000' para a URL da Vercel do ClassCash
             await fetch('http://localhost:3000/pagamentos/confirmar-digital', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -115,14 +113,9 @@ export default function MulticaixaApp() {
                 idTransacao: result.transaction.id,
                 data: result.transaction.date,
               }),
-            }).catch((err) =>
-              console.log(
-                'Classcash offline, mas pagamento processado na API.',
-              ),
-            )
+            }).catch(() => console.log('Classcash offline.'))
           }
         } else {
-          // Fallback caso a API falhe mas queiras mostrar o recibo no TCC
           setTransactionResult({
             id: `TXN${Math.floor(Math.random() * 1000000000)}`,
             iban: data.iban,
@@ -140,7 +133,7 @@ export default function MulticaixaApp() {
         })
       }
     },
-    [searchParams], // Adiciona searchParams aqui para ele conseguir ler a referência
+    [searchParams],
   )
 
   const handleProcessingComplete = useCallback(() => {
@@ -150,8 +143,6 @@ export default function MulticaixaApp() {
   const handleGoHome = useCallback(() => {
     setTransactionResult(null)
     if (autoData) {
-      // Opcional: Redirecionar de volta para o Classcash se quiseres
-      // window.location.href = "http://localhost:3001/pagamentos"
       setCurrentScreen('pin')
     } else {
       setCurrentScreen('dashboard')
@@ -196,5 +187,20 @@ export default function MulticaixaApp() {
         />
       )}
     </div>
+  )
+}
+
+// 3. EXPORT PRINCIPAL ENVOLVIDO EM SUSPENSE
+export default function MulticaixaApp() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex h-screen items-center justify-center bg-white">
+          A carregar...
+        </div>
+      }
+    >
+      <MulticaixaContent />
+    </Suspense>
   )
 }
